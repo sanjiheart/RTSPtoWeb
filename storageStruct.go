@@ -107,7 +107,7 @@ type ChannelST struct {
 	hlsSegmentBuffer   map[int]SegmentOld
 	hlsSegmentNumber   int
 	hlsSequence        int
-	hlsLastDur         int
+	hlsTargetDur       int
 	clients            map[string]ClientST
 	ack                time.Time
 	hlsMuxer           *MuxerHLS `json:"-"`

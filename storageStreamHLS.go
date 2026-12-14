@@ -1,6 +1,7 @@
 package main
 
 import (
+	"math"
 	"sort"
 	"strconv"
 	"time"
@@ -16,7 +17,12 @@ func (obj *StorageST) StreamHLSAdd(uuid string, channelID string, val []*av.Pack
 		if channelTmp, ok := tmp.Channels[channelID]; ok {
 			channelTmp.hlsSegmentNumber++
 			channelTmp.hlsSegmentBuffer[channelTmp.hlsSegmentNumber] = SegmentOld{data: val, dur: dur}
-			channelTmp.hlsLastDur = int(dur.Seconds())
+			// EXT-X-TARGETDURATION must be >= every EXTINF (rounded) and must not
+			// shrink over the playlist's lifetime, so keep a non-decreasing max.
+			// The small epsilon avoids float noise like 4.000001s rounding up to 5.
+			if target := int(math.Ceil(dur.Seconds() - 0.001)); target > channelTmp.hlsTargetDur {
+				channelTmp.hlsTargetDur = target
+			}
 			if len(channelTmp.hlsSegmentBuffer) >= 6 {
 				delete(channelTmp.hlsSegmentBuffer, channelTmp.hlsSegmentNumber-5)
 				channelTmp.hlsSequence++
@@ -34,8 +40,7 @@ func (obj *StorageST) StreamHLSm3u8(uuid string, channelID string) (string, int,
 	if tmp, ok := obj.Streams[uuid]; ok {
 		if channelTmp, ok := tmp.Channels[channelID]; ok {
 			var out string
-			//TODO fix  it
-			out += "#EXTM3U\r\n#EXT-X-TARGETDURATION:" + strconv.Itoa(channelTmp.hlsLastDur) + "\r\n#EXT-X-VERSION:4\r\n#EXT-X-MEDIA-SEQUENCE:" + strconv.Itoa(channelTmp.hlsSequence) + "\r\n"
+			out += "#EXTM3U\r\n#EXT-X-TARGETDURATION:" + strconv.Itoa(channelTmp.hlsTargetDur) + "\r\n#EXT-X-VERSION:4\r\n#EXT-X-MEDIA-SEQUENCE:" + strconv.Itoa(channelTmp.hlsSequence) + "\r\n"
 			var keys []int
 			for k := range channelTmp.hlsSegmentBuffer {
 				keys = append(keys, k)
@@ -47,7 +52,7 @@ func (obj *StorageST) StreamHLSm3u8(uuid string, channelID string) (string, int,
 					out += "#EXT-X-DISCONTINUITY\r\n"
 				}
 				count++
-				out += "#EXTINF:" + strconv.FormatFloat(channelTmp.hlsSegmentBuffer[i].dur.Seconds(), 'f', 1, 64) + ",\r\nsegment/" + strconv.Itoa(i) + "/file.ts\r\n"
+				out += "#EXTINF:" + strconv.FormatFloat(channelTmp.hlsSegmentBuffer[i].dur.Seconds(), 'f', 3, 64) + ",\r\nsegment/" + strconv.Itoa(i) + "/file.ts\r\n"
 			}
 			return out, count, nil
 		}
@@ -64,7 +69,7 @@ func (obj *StorageST) StreamHLSFMP4m3u8(uuid string, channelID string) (string, 
 	if tmp, ok := obj.Streams[uuid]; ok {
 		if channelTmp, ok := tmp.Channels[channelID]; ok {
 			var out string
-			out += "#EXTM3U\r\n#EXT-X-TARGETDURATION:" + strconv.Itoa(channelTmp.hlsLastDur) + "\r\n#EXT-X-VERSION:7\r\n#EXT-X-MEDIA-SEQUENCE:" + strconv.Itoa(channelTmp.hlsSequence) + "\r\n#EXT-X-MAP:URI=\"init.mp4\"\r\n"
+			out += "#EXTM3U\r\n#EXT-X-TARGETDURATION:" + strconv.Itoa(channelTmp.hlsTargetDur) + "\r\n#EXT-X-VERSION:7\r\n#EXT-X-MEDIA-SEQUENCE:" + strconv.Itoa(channelTmp.hlsSequence) + "\r\n#EXT-X-MAP:URI=\"init.mp4\"\r\n"
 			var keys []int
 			for k := range channelTmp.hlsSegmentBuffer {
 				keys = append(keys, k)
@@ -76,7 +81,7 @@ func (obj *StorageST) StreamHLSFMP4m3u8(uuid string, channelID string) (string, 
 					out += "#EXT-X-DISCONTINUITY\r\n"
 				}
 				count++
-				out += "#EXTINF:" + strconv.FormatFloat(channelTmp.hlsSegmentBuffer[i].dur.Seconds(), 'f', 1, 64) + ",\r\nsegment/" + strconv.Itoa(i) + "/file.mp4\r\n"
+				out += "#EXTINF:" + strconv.FormatFloat(channelTmp.hlsSegmentBuffer[i].dur.Seconds(), 'f', 3, 64) + ",\r\nsegment/" + strconv.Itoa(i) + "/file.mp4\r\n"
 			}
 			return out, count, nil
 		}
@@ -107,6 +112,7 @@ func (obj *StorageST) StreamHLSFlush(uuid string, channelID string) {
 			channelTmp.hlsSegmentBuffer = make(map[int]SegmentOld)
 			channelTmp.hlsSegmentNumber = 0
 			channelTmp.hlsSequence = 0
+			channelTmp.hlsTargetDur = 0
 			tmp.Channels[channelID] = channelTmp
 			obj.Streams[uuid] = tmp
 		}
